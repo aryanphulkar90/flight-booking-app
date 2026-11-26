@@ -1,7 +1,9 @@
 const CrudRepository = require("./crud-repository");
 const { Flight, Airplane, Airport, Sequelize } = require("../models");
-const db = require("../models")
-const {addRowLockOnFlights} = require("./queries")
+const db = require("../models");
+const { addRowLockOnFlights } = require("./queries");
+const AppError = require("../utils/errors/app-error");
+const { StatusCodes } = require("http-status-codes");
 
 class FlightRepository extends CrudRepository {
   constructor() {
@@ -35,14 +37,31 @@ class FlightRepository extends CrudRepository {
   }
 
   async updateRemainingSeats(flightId, seats, dec = true) {
-    await db.sequelize.query(addRowLockOnFlights(flightId))
-    const flight = await Flight.findByPk(flightId);
-    if (dec === true || dec === "true" || dec === 1 || dec === "1") {
-      await flight.decrement("totalSeats", { by: seats });
-    } else {
-      await flight.increment("totalSeats", { by: seats });
+    const transaction = await db.sequelize.transaction();
+    try {
+      await db.sequelize.query(addRowLockOnFlights(flightId));
+      const flight = await Flight.findByPk(flightId, {transaction});
+      if(!flight){
+        throw new AppError("Flight not found", StatusCodes.NOT_FOUND)
+      }
+      if (dec === true || dec === "true" || dec === 1 || dec === "1") {
+        await flight.decrement(
+          "totalSeats",
+          { by: seats , transaction },
+        );
+      } else {
+        await flight.increment(
+          "totalSeats",
+          { by: seats , transaction },
+        );
+      }
+      await flight.reload({transaction});
+      await transaction.commit();
+      return flight;
+    } catch (error) {
+      await transaction.rollback();
+      throw error;
     }
-    return flight;
   }
 }
 
